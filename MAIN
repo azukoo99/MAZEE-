@@ -1,0 +1,956 @@
+import pygame
+import sys
+import csv
+import hashlib
+import time
+import os
+from pygame import mixer
+
+pygame.init()
+mixer.init()
+
+
+LEBAR, TINGGI = 1024, 768
+layar = pygame.display.set_mode((LEBAR, TINGGI))
+pygame.display.set_caption("Find Cheeze: The Great Mouse Adventure")
+
+font_small = pygame.font.Font(None, 28)
+font_medium = pygame.font.Font(None, 36)
+font_large = pygame.font.Font(None, 48)
+font_title = pygame.font.Font(None, 72)
+
+try:
+    sfx_move = mixer.Sound('assets/sfx_move.mp3')
+    sfx_win = mixer.Sound('assets/sfx_win.mp3')
+    sfx_click = mixer.Sound('assets/sfx_click.mp3')
+    sfx_error = mixer.Sound('assets/sfx_error.mp3')
+    sfx_hint = mixer.Sound('assets/sfx_hint.mp3')
+    bg_music = 'y.wav'
+    
+    sfx_move.set_volume(0.3)
+    sfx_win.set_volume(0.05)
+    sfx_click.set_volume(0.4)
+    sfx_error.set_volume(0.4)
+    sfx_hint.set_volume(0.3)
+    
+    if os.path.exists(bg_music):
+        mixer.music.load(bg_music)
+        mixer.music.set_volume(0.3)
+        mixer.music.play(-1)
+except:
+    print("Warning: Some sound files not found. Game will continue without sound.")
+
+jam = pygame.time.Clock()
+FPS = 60
+
+COLORS = {
+    'transparent': (0, 0, 0, 0),
+    'background': (40, 40, 60),
+    'dark_bg': (30, 30, 45),
+    'light_bg': (60, 60, 80),
+    'text': (240, 240, 240),
+    'highlight': (255, 215, 0),
+    'button': (80, 80, 120),
+    'button_hover': (100, 100, 140),
+    'button_click': (60, 60, 100),
+    'wall': (50, 50, 70),
+    'path': (100, 100, 120),
+    'player': (255, 100, 100),
+    'cheese': (255, 215, 0),
+    'hint': (100, 255, 255),
+    'success': (100, 255, 100),
+    'error': (255, 100, 100),
+    'timer': (200, 200, 255)
+}
+
+
+FILE_PENGGUNA = 'pengguna.csv'
+FILE_SKOR = 'skor.csv'
+
+
+def inisialisasi_csv():
+    if not os.path.exists(FILE_PENGGUNA):
+        with open(FILE_PENGGUNA, 'w', newline='') as file:
+            writer = csv.writer(file)
+            writer.writerow(['id', 'username', 'password'])
+    
+    if not os.path.exists(FILE_SKOR):
+        with open(FILE_SKOR, 'w', newline='') as file:
+            writer = csv.writer(file)
+            writer.writerow(['id', 'id_pengguna', 'level', 'waktu'])
+
+def hash_password(password):
+    return hashlib.sha256(password.encode()).hexdigest()
+
+def validasi_password(password):
+    if len(password) < 8:
+        return False
+    has_letter = any(c.isalpha() for c in password)
+    has_digit = any(c.isdigit() for c in password)
+    return has_letter and has_digit
+
+def daftar_pengguna(username, password):
+    try:
+        with open(FILE_PENGGUNA, 'r') as file:
+            reader = csv.reader(file)
+            next(reader)
+            for row in reader:
+                if row[1] == username:
+                    return False
+        
+        with open(FILE_PENGGUNA, 'r') as file:
+            reader = csv.reader(file)
+            rows = list(reader)
+            id_baru = len(rows)
+        
+        with open(FILE_PENGGUNA, 'a', newline='') as file:
+            writer = csv.writer(file)
+            writer.writerow([id_baru, username, hash_password(password)])
+        
+        return True
+    except Exception:
+        return False
+
+def masuk_pengguna(username, password):
+    try:
+        with open(FILE_PENGGUNA, 'r') as file:
+            reader = csv.reader(file)
+            next(reader)
+            for row in reader:
+                if row[1] == username and row[2] == hash_password(password):
+                    return int(row[0])
+        return None
+    except Exception:
+        return None
+
+def simpan_skor(id_pengguna, level, waktu):
+    try:
+        with open(FILE_SKOR, 'r') as file:
+            reader = csv.reader(file)
+            rows = list(reader)
+            id_baru = len(rows)
+        
+        with open(FILE_SKOR, 'a', newline='') as file:
+            writer = csv.writer(file)
+            writer.writerow([id_baru, id_pengguna, level, waktu])
+        
+        return True
+    except Exception:
+        return False
+
+def dapatkan_leaderboard(level, batas=5):
+    try:
+        with open(FILE_SKOR, 'r') as file:
+            reader = csv.reader(file)
+            next(reader)
+            skor = [row for row in reader if int(row[2]) == level]
+        
+        with open(FILE_PENGGUNA, 'r') as file:
+            reader = csv.reader(file)
+            pengguna = {row[0]: row[1] for row in reader}
+        
+        hasil = []
+        for row in skor:
+            id_pengguna = row[1]
+            if id_pengguna in pengguna:
+                hasil.append({
+                    'username': pengguna[id_pengguna],
+                    'waktu': float(row[3])
+                })
+        
+
+        hasil.sort(key=lambda x: x['waktu'])
+        
+        return [(item['username'], item['waktu']) for item in hasil[:batas]]
+    except Exception:
+        return []
+
+def buat_kotak_input(x, y, lebar, tinggi, teks='', placeholder='', is_password=False):
+    return {
+        'rect': pygame.Rect(x, y, lebar, tinggi),
+        'color': COLORS['light_bg'],
+        'text': teks,
+        'visible_text': teks if not is_password else '*' * len(teks),
+        'placeholder': placeholder,
+        'active': False,
+        'is_password': is_password
+    }
+
+def handle_event_kotak_input(kotak, event):
+    if event.type == pygame.MOUSEBUTTONDOWN:
+        if kotak['rect'].collidepoint(event.pos):
+            kotak['active'] = True
+            sfx_click.play()
+
+        else:
+            kotak['active'] = False
+        kotak['color'] = COLORS['highlight'] if kotak['active'] else (COLORS['light_bg'])
+    
+    if event.type == pygame.KEYDOWN and kotak['active']:
+        if event.key == pygame.K_RETURN:    
+            return kotak['text']
+        elif event.key == pygame.K_BACKSPACE:
+            kotak['text'] = kotak['text'][:-1]
+            kotak['visible_text'] = kotak['visible_text'][:-1]
+        else:
+            kotak['text'] += event.unicode
+            if kotak['is_password']:
+                kotak['visible_text'] += '*'
+            else:
+                kotak['visible_text'] += event.unicode
+    return None ###############################
+
+def gambar_kotak_input(kotak, screen):
+    pygame.draw.rect(screen, kotak['color'], kotak['rect'], border_radius=5)
+    pygame.draw.rect(screen, COLORS['highlight'] if kotak['active'] else COLORS['button'], 
+                    kotak['rect'], 2, border_radius=5)
+    
+    if kotak['text'] == '' and not kotak['active']:
+        placeholder_surf = font_medium.render(kotak['placeholder'], True, (150, 150, 150))
+        screen.blit(placeholder_surf, (kotak['rect'].x + 10, 
+                    kotak['rect'].y + 9 ))
+    else:
+        txt_surface = font_medium.render(kotak['visible_text'], True, COLORS['text'])
+        screen.blit(txt_surface, (kotak['rect'].x + 10, 
+                    kotak['rect'].y + 9))
+
+def buat_tombol(x, y, lebar, tinggi, teks, warna_normal=None, warna_hover=None, warna_click=None):
+    return {
+        'rect': pygame.Rect(x, y, lebar, tinggi),
+        'color_normal': warna_normal or COLORS['button'],
+        'color_hover': warna_hover or COLORS['button_hover'],
+        'color_click': warna_click or COLORS['button_click'],
+        'text': teks,
+        'is_hovered': False,
+        'is_clicked': False
+    }
+
+def update_tombol(tombol, mouse_pos, event):
+    tombol['is_hovered'] = tombol['rect'].collidepoint(mouse_pos)
+    
+    if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+        if tombol['is_hovered']:
+            tombol['is_clicked'] = True
+            try:
+                sfx_click.play()
+            except:
+                pass
+            return True
+    elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+        tombol['is_clicked'] = False
+    return False
+
+def gambar_tombol(tombol, screen):
+    if tombol['is_clicked']:
+        color = tombol['color_click']
+    elif tombol['is_hovered']:
+        color = tombol['color_hover']
+    else:
+        color = tombol['color_normal']
+    
+    pygame.draw.rect(screen, color, tombol['rect'], border_radius=8)
+    pygame.draw.rect(screen, COLORS['highlight'], tombol['rect'], 2, border_radius=8)
+    
+    txt_surface = font_medium.render(tombol['text'], True, COLORS['text'])
+    text_rect = txt_surface.get_rect(center=tombol['rect'].center)
+    screen.blit(txt_surface, text_rect)
+
+
+def cari_jalur_bfs(maze, awal, akhir):
+    baris = len(maze)
+    kolom = len(maze[0]) if baris > 0 else 0
+    
+    dikunjungi = [[False for _ in range(kolom)] for _ in range(baris)]
+    induk = [[None for _ in range(kolom)] for _ in range(baris)]
+    
+    antrian = [awal] 
+    dikunjungi[awal[1]][awal[0]] = True
+    
+    arah = [(0, -1), (1, 0), (0, 1), (-1, 0)]
+    
+    while antrian:
+        x, y = antrian.pop(0)
+        
+        if (x, y) == akhir:
+            jalur = []
+            while (x, y) != awal:
+                jalur.append((x, y))
+                x, y = induk[y][x]
+            jalur.reverse()
+            return jalur
+            
+        for dx, dy in arah:
+            nx, ny = x + dx, y + dy
+            if 0 <= nx < kolom and 0 <= ny < baris:
+                if maze[ny][nx] != 1 and not dikunjungi[ny][nx]:
+                    dikunjungi[ny][nx] = True
+                    induk[ny][nx] = (x, y)
+                    antrian.append((nx, ny))
+    
+    return []
+
+def gambar_teks_tengah(teks, y, warna=None, font=None):
+    warna = warna or COLORS['text']
+    font = font or font_large
+    permukaan = font.render(teks, True, warna)
+    rect = permukaan.get_rect(center=(LEBAR//2, y))
+    layar.blit(permukaan, rect)
+    return rect
+
+def gambar_teks(teks, x, y, warna=None, font=None):
+    warna = warna or COLORS['text']
+    font = font or font_medium
+    permukaan = font.render(teks, True, warna)
+    layar.blit(permukaan, (x, y))
+    return permukaan.get_rect(topleft=(x, y))
+
+
+status_game = 'login'
+id_pengguna_sekarang = None
+pesan = ''
+level_terpilih = 1
+posisi_pemain = [1, 1]
+waktu_mulai = 0
+waktu_berjalan = 0
+selesai = False
+jalur_petunjuk = []
+tampilkan_petunjuk = False
+cooldown_petunjuk = 0
+hint_telah_dipakai = False
+
+
+try:
+    gambar_tikus = pygame.image.load("assets/tikus.png").convert_alpha()
+    gambar_keju = pygame.image.load("assets/keju.png").convert_alpha()
+    gambar_kejutrs = pygame.image.load("assets/keju_trs.png").convert_alpha()
+    gambar_wall = pygame.image.load("assets/wall.png").convert_alpha()
+    gambar_path = pygame.image.load("assets/path.png").convert_alpha()
+    background_img = pygame.image.load("assets/background.png").convert()
+    background_img = pygame.transform.scale(background_img, (LEBAR, TINGGI))
+except:
+    print("Warning: Some image files not found. Using colored rectangles instead.")
+    gambar_tikus = pygame.Surface((32, 32), pygame.SRCALPHA)
+    pygame.draw.circle(gambar_tikus, COLORS['player'], (16, 16), 14)
+    gambar_keju = pygame.Surface((32, 32), pygame.SRCALPHA)
+    pygame.draw.polygon(gambar_keju, COLORS['cheese'], [(0,16), (16,0), (32,16), (16,32)])
+    gambar_wall = None
+    gambar_path = None
+    background_img = None
+
+mazes = {
+    1: [  # Level 1 - 8x8 (Sangat Mudah - Random sederhana)
+        [1,1,1,1,1,1,1,1],
+        [1,0,0,0,1,0,0,1],
+        [1,1,0,1,1,0,1,1],
+        [1,0,0,0,0,0,0,1],
+        [1,0,1,1,0,1,0,1],
+        [1,0,1,0,0,1,0,1],
+        [1,0,0,0,1,0,2,1],
+        [1,1,1,1,1,1,1,1],
+    ],
+    
+    2: [  # Level 2 - 10x10 (Mudah - Pattern lebih random)
+        [1,1,1,1,1,1,1,1,1,1],
+        [1,0,1,0,0,0,1,0,0,1],
+        [1,0,1,0,1,0,0,0,1,1],
+        [1,0,0,0,1,1,0,1,0,1],
+        [1,1,0,1,0,0,0,1,0,1],
+        [1,0,0,1,0,1,1,0,0,1],
+        [1,0,1,0,0,0,1,0,1,1],
+        [1,0,1,1,1,0,0,0,0,1],
+        [1,0,0,0,0,1,0,1,2,1],
+        [1,1,1,1,1,1,1,1,1,1],
+    ],
+    
+    3: [  # Level 3 - 12x12 (Sedang - Random medium)
+        [1,1,1,1,1,1,1,1,1,1,1,1],
+        [1,0,0,1,0,0,0,1,0,0,0,1],
+        [1,0,1,0,0,1,0,0,1,0,1,1],
+        [1,0,1,1,0,1,1,0,1,0,0,1],
+        [1,0,0,0,0,0,1,0,0,1,0,1],
+        [1,1,0,1,1,0,0,1,0,1,0,1],
+        [1,0,0,0,1,0,1,0,0,0,0,1],
+        [1,0,1,0,0,0,1,1,0,1,1,1],
+        [1,0,1,1,0,1,0,0,0,0,0,1],
+        [1,0,0,1,0,1,1,0,1,1,0,1],
+        [1,1,0,0,0,0,0,0,0,0,2,1],
+        [1,1,1,1,1,1,1,1,1,1,1,1],
+    ],
+    
+    4: [  # Level 4 - 14x14 (Sedang-Sulit - Pattern acak kompleks)
+        [1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+        [1,0,0,1,0,0,0,0,1,0,0,0,0,1],
+        [1,1,0,0,0,1,1,0,0,0,1,0,1,1],
+        [1,0,0,1,0,0,1,1,0,1,1,0,0,1],
+        [1,0,1,1,1,0,0,0,0,0,0,1,0,1],
+        [1,0,0,0,1,0,1,1,1,0,0,1,0,1],
+        [1,1,0,1,0,0,0,0,1,1,0,0,0,1],
+        [1,0,0,1,0,1,0,0,0,1,0,1,0,1],
+        [1,0,1,0,0,1,1,1,0,0,0,1,0,1],
+        [1,0,1,1,0,0,0,1,1,0,1,0,0,1],
+        [1,0,0,0,1,0,0,0,0,0,1,0,1,1],
+        [1,1,0,1,1,1,0,1,0,1,0,0,0,1],
+        [1,0,0,0,0,0,0,1,0,0,0,1,2,1],
+        [1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    ],
+    
+    5: [  # Level 5 - 16x16 (Sulit - Random dengan jebakan)
+        [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+        [1,0,0,0,1,0,0,0,0,1,0,0,0,0,0,1],
+        [1,0,1,0,0,0,1,1,0,0,0,1,1,0,1,1],
+        [1,0,1,1,0,1,0,0,1,0,1,0,0,0,0,1],
+        [1,0,0,1,0,1,0,1,1,0,1,0,1,1,0,1],
+        [1,1,0,0,0,0,0,0,0,0,0,0,0,1,0,1],
+        [1,0,0,1,1,0,1,0,1,1,1,0,0,0,0,1],
+        [1,0,1,0,1,0,1,0,0,0,1,1,0,1,1,1],
+        [1,0,1,0,0,0,0,1,0,0,0,0,0,0,0,1],
+        [1,0,0,1,0,1,0,1,1,0,1,0,1,0,1,1],
+        [1,1,0,1,0,1,0,0,0,0,1,0,1,0,0,1],
+        [1,0,0,0,0,0,1,1,0,1,0,0,0,1,0,1],
+        [1,0,1,1,1,0,0,0,0,1,0,1,0,0,0,1],
+        [1,0,0,0,1,1,0,1,0,0,0,1,1,0,1,1],
+        [1,1,0,0,0,0,0,1,1,0,0,0,0,0,2,1],
+        [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    ],
+    
+    6: [  # Level 6 - 18x18 (Sulit - Random kompleks)
+        [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+        [1,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,0,1],
+        [1,0,1,0,0,0,1,1,0,0,0,0,1,1,0,1,1,1],
+        [1,0,1,1,0,1,0,0,1,1,0,0,0,0,0,0,0,1],
+        [1,0,0,0,0,1,0,1,0,1,1,0,1,0,1,1,0,1],
+        [1,1,0,1,0,0,0,1,0,0,0,0,1,0,0,1,0,1],
+        [1,0,0,1,1,0,1,0,0,1,0,1,0,0,0,0,0,1],
+        [1,0,1,0,0,0,1,0,1,1,0,1,1,0,1,0,1,1],
+        [1,0,1,0,1,0,0,0,0,0,0,0,0,0,1,0,0,1],
+        [1,0,0,0,1,1,0,1,0,1,1,0,1,0,0,1,0,1],
+        [1,1,0,1,0,0,0,1,0,0,1,0,1,1,0,0,0,1],
+        [1,0,0,1,0,1,1,0,0,0,0,0,0,1,1,0,1,1],
+        [1,0,1,0,0,0,1,0,1,1,0,1,0,0,0,0,0,1],
+        [1,0,1,1,0,0,0,1,0,0,0,1,1,0,1,0,1,1],
+        [1,0,0,0,1,1,0,0,0,1,0,0,0,0,1,0,0,1],
+        [1,1,0,0,0,1,1,0,1,1,1,0,1,0,0,1,0,1],
+        [1,0,0,1,0,0,0,0,0,0,0,0,1,1,0,0,2,1],
+        [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    ],
+    
+    7: [  # Level 7 - 20x20 (Sangat Sulit - Random organik)
+        [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+        [1,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,0,0,1],
+        [1,0,1,1,0,0,0,1,1,0,0,0,0,1,1,0,1,0,1,1],
+        [1,0,0,1,1,0,1,0,0,1,0,1,0,0,0,0,1,0,0,1],
+        [1,1,0,0,0,0,1,0,1,1,0,1,1,0,1,0,0,1,0,1],
+        [1,0,0,1,0,1,0,0,0,0,0,0,1,0,1,1,0,0,0,1],
+        [1,0,1,1,0,1,0,1,1,0,1,0,0,0,0,1,1,0,1,1],
+        [1,0,0,0,0,0,0,0,1,0,1,1,0,1,0,0,0,0,0,1],
+        [1,1,0,1,1,0,1,0,0,0,0,1,0,1,1,0,1,1,0,1],
+        [1,0,0,0,1,0,1,1,0,1,0,0,0,0,0,0,0,1,0,1],
+        [1,0,1,0,0,0,0,1,0,1,1,0,1,0,1,1,0,0,0,1],
+        [1,0,1,1,0,1,0,0,0,0,1,0,1,0,0,1,1,0,1,1],
+        [1,0,0,0,0,1,1,0,1,0,0,0,0,1,0,0,0,0,0,1],
+        [1,1,0,1,0,0,0,0,1,1,0,1,0,1,1,0,1,1,0,1],
+        [1,0,0,1,1,0,1,0,0,0,0,1,0,0,1,0,0,0,0,1],
+        [1,0,1,0,0,0,1,1,0,1,1,0,0,0,0,1,0,1,1,1],
+        [1,0,1,0,1,0,0,0,0,0,1,0,1,1,0,0,0,0,0,1],
+        [1,0,0,0,1,1,0,1,1,0,0,0,0,1,1,0,1,0,1,1],
+        [1,1,0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,0,2,1],
+        [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    ],
+    
+    8: [  # Level 8 - 20x20 (Sangat Sulit - Pattern random kompleks)
+        [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+        [1,0,0,1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,1],
+        [1,0,1,0,0,1,1,0,0,0,1,1,0,0,0,1,1,0,1,1],
+        [1,0,1,1,0,0,1,1,0,1,0,0,1,0,1,0,0,0,0,1],
+        [1,0,0,0,1,0,0,0,0,1,0,1,0,0,1,1,0,1,0,1],
+        [1,1,0,1,1,1,0,1,0,0,0,1,0,1,0,0,0,1,0,1],
+        [1,0,0,0,0,0,0,1,1,0,1,0,0,1,0,1,0,0,0,1],
+        [1,0,1,1,0,1,0,0,0,0,1,0,1,0,0,1,1,0,1,1],
+        [1,0,0,1,0,1,1,0,1,1,0,0,1,0,1,0,0,0,0,1],
+        [1,1,0,0,0,0,0,0,0,1,0,1,0,0,1,0,1,1,0,1],
+        [1,0,0,1,1,0,1,1,0,0,0,1,0,1,0,0,0,1,0,1],
+        [1,0,1,0,1,0,0,0,1,0,1,0,0,1,1,0,0,0,0,1],
+        [1,0,1,0,0,1,0,0,0,0,1,0,1,0,0,1,1,0,1,1],
+        [1,0,0,1,0,0,1,1,0,1,0,0,1,0,1,0,0,0,0,1],
+        [1,1,0,1,1,0,0,0,0,1,0,1,0,0,0,1,0,1,0,1],
+        [1,0,0,0,1,1,0,1,1,0,0,0,1,1,0,0,0,1,0,1],
+        [1,0,1,0,0,0,0,0,1,0,1,0,0,0,1,0,1,0,0,1],
+        [1,0,1,1,0,1,1,0,0,0,1,1,0,0,0,0,1,1,0,1],
+        [1,0,0,0,0,0,0,1,0,1,0,0,0,1,0,0,0,0,2,1],
+        [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    ],
+    
+    9: [  # Level 9 - 22x22 (Expert - Random sangat kompleks)
+        [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+        [1,0,0,0,1,0,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,1],
+        [1,0,1,0,0,0,1,1,0,0,0,0,1,1,0,0,0,1,1,0,1,1],
+        [1,0,1,1,0,1,0,0,1,1,0,0,0,0,1,0,1,0,0,0,0,1],
+        [1,0,0,0,0,1,0,1,0,1,1,0,1,0,0,0,1,0,1,1,0,1],
+        [1,1,0,1,0,0,0,1,0,0,0,1,0,0,1,1,0,0,0,1,0,1],
+        [1,0,0,1,1,0,1,0,0,1,0,0,0,1,0,0,1,1,0,0,0,1],
+        [1,0,1,0,0,0,1,0,1,1,1,0,1,0,0,0,0,1,0,1,0,1],
+        [1,0,1,0,1,0,0,0,0,0,0,0,1,1,0,1,0,0,0,1,0,1],
+        [1,0,0,0,1,1,0,1,0,1,1,0,0,0,0,1,1,0,1,0,0,1],
+        [1,1,0,1,0,0,0,1,0,0,1,1,0,1,0,0,0,0,1,0,1,1],
+        [1,0,0,1,0,1,1,0,0,0,0,1,0,1,1,0,1,0,0,0,0,1],
+        [1,0,1,0,0,0,1,0,1,1,0,0,0,0,1,0,1,1,0,1,0,1],
+        [1,0,1,1,0,0,0,1,0,0,1,0,1,0,0,0,0,0,0,1,0,1],
+        [1,0,0,0,1,1,0,0,0,1,0,0,1,1,0,1,0,1,1,0,0,1],
+        [1,1,0,0,0,1,1,0,1,0,0,1,0,0,0,1,0,0,1,0,1,1],
+        [1,0,0,1,0,0,0,0,1,0,1,0,0,1,0,0,1,0,0,0,0,1],
+        [1,0,1,1,1,0,1,0,0,0,1,1,0,0,1,0,0,1,0,1,0,1],
+        [1,0,0,0,1,0,1,1,0,1,0,0,0,0,1,1,0,0,0,1,0,1],
+        [1,1,0,0,0,0,0,0,0,1,0,1,1,0,0,0,1,1,0,0,0,1],
+        [1,0,0,1,1,0,1,0,1,0,0,0,0,1,0,0,0,0,1,0,2,1],
+        [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    ],
+    
+    10: [  # Level 10 - 24x24 (Master - Random organik paling kompleks)
+        [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+        [1,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,0,1],
+        [1,0,1,1,0,0,0,1,1,0,0,0,0,1,1,0,1,0,0,0,1,0,1,1],
+        [1,0,0,1,1,0,1,0,0,1,0,1,0,0,0,0,1,1,0,1,0,0,0,1],
+        [1,1,0,0,0,0,1,0,1,1,0,1,1,0,1,0,0,0,0,1,0,1,0,1],
+        [1,0,0,1,0,1,0,0,0,0,0,0,1,0,1,1,0,1,0,0,0,1,0,1],
+        [1,0,1,1,0,1,0,1,1,0,1,0,0,0,0,1,0,1,1,0,1,0,0,1],
+        [1,0,0,0,0,0,0,0,1,0,1,1,0,1,0,0,0,0,0,0,1,0,1,1],
+        [1,1,0,1,1,0,1,0,0,0,0,1,0,1,1,0,1,1,0,0,0,0,0,1],
+        [1,0,0,0,1,0,1,1,0,1,0,0,0,0,0,0,0,1,1,0,1,1,0,1],
+        [1,0,1,0,0,0,0,1,0,1,1,0,1,0,1,1,0,0,0,0,0,1,0,1],
+        [1,0,1,1,0,1,0,0,0,0,1,0,1,0,0,1,1,0,1,0,0,0,0,1],
+        [1,0,0,0,0,1,1,0,1,0,0,0,0,1,0,0,0,0,1,1,0,1,1,1],
+        [1,1,0,1,0,0,0,0,1,1,0,1,0,1,1,0,1,0,0,0,0,0,0,1],
+        [1,0,0,1,1,0,1,0,0,0,0,1,0,0,1,0,1,1,0,1,1,0,0,1],
+        [1,0,1,0,0,0,1,1,0,1,1,0,0,0,0,0,0,0,0,0,1,1,0,1],
+        [1,0,1,0,1,0,0,0,0,0,1,0,1,1,0,1,0,1,1,0,0,0,0,1],
+        [1,0,0,0,1,1,0,1,1,0,0,0,0,1,0,1,0,0,1,1,0,1,0,1],
+        [1,1,0,0,0,0,0,0,0,1,0,1,0,0,0,0,1,0,0,0,0,1,0,1],
+        [1,0,0,1,0,1,1,0,0,0,0,1,1,0,1,0,1,1,0,1,0,0,0,1],
+        [1,0,1,1,0,0,1,1,0,1,0,0,0,0,1,0,0,0,0,1,1,0,1,1],
+        [1,0,0,0,1,0,0,0,0,1,1,0,1,0,0,1,0,1,0,0,0,0,0,1],
+        [1,1,0,0,0,1,0,1,0,0,0,0,1,1,0,0,0,1,1,0,1,0,2,1],
+        [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+    ]
+}
+
+def gambar_maze(maze):
+    ukuran_sel = min(LEBAR // len(maze[0]), TINGGI // len(maze))
+
+    for y in range(len(maze)):
+        baris = maze[y]
+        for x in range(len(baris)):
+            sel = baris[x]
+            rect = pygame.Rect(x * ukuran_sel, y * ukuran_sel, ukuran_sel, ukuran_sel)
+            
+            if sel == 0:  
+                path_scaled = pygame.transform.scale(gambar_path, (ukuran_sel, ukuran_sel))
+                layar.blit(path_scaled, rect)
+
+            elif sel == 1:  
+                wall_scaled = pygame.transform.scale(gambar_wall, (ukuran_sel, ukuran_sel))
+                layar.blit(wall_scaled, rect)
+            
+            if sel == 2:
+                keju_scaled = pygame.transform.scale(gambar_keju, (ukuran_sel, ukuran_sel))
+                layar.blit(keju_scaled, rect)
+    
+    return ukuran_sel
+
+def gambar_pemain(pos, ukuran_sel, maze):
+    rect = pygame.Rect(pos[0] * ukuran_sel, pos[1] * ukuran_sel, ukuran_sel, ukuran_sel)
+    tikus_scaled = pygame.transform.scale(gambar_tikus, (ukuran_sel, ukuran_sel))
+    layar.blit(tikus_scaled, rect)
+
+def gambar_petunjuk(jalur, ukuran_sel):
+    for i, (x, y) in enumerate(jalur):
+        if i < len(jalur) - 1:
+            tengah_x = x * ukuran_sel + ukuran_sel // 2
+            tengah_y = y * ukuran_sel + ukuran_sel // 2
+            
+            next_x, next_y = jalur[i+1]
+            if next_x > x:  # Kanan
+                titik = [(tengah_x + 5, tengah_y), (tengah_x - 5, tengah_y - 5), (tengah_x - 5, tengah_y + 5)]
+            elif next_x < x:  # Kiri
+                titik = [(tengah_x - 5, tengah_y), (tengah_x + 5, tengah_y - 5), (tengah_x + 5, tengah_y + 5)]
+            elif next_y > y:  # Bawah
+                titik = [(tengah_x, tengah_y + 5), (tengah_x - 5, tengah_y - 5), (tengah_x + 5, tengah_y - 5)]
+            else:  # Atas
+                titik = [(tengah_x, tengah_y - 5), (tengah_x - 5, tengah_y + 5), (tengah_x + 5, tengah_y + 5)]
+            
+            pygame.draw.polygon(layar, COLORS['dark_bg'], titik)
+
+def reset_level(level):
+    global posisi_pemain, waktu_mulai, waktu_berjalan, selesai, jalur_petunjuk, tampilkan_petunjuk, cooldown_petunjuk, hint_telah_dipakai
+    posisi_pemain = [1,1]
+    waktu_mulai = time.time()
+    waktu_berjalan = 0
+    selesai = False
+    jalur_petunjuk = []
+    tampilkan_petunjuk = False
+    cooldown_petunjuk = 0
+    hint_telah_dipakai = False
+
+def gerakan_pemain(dx, dy, maze):
+    global posisi_pemain, selesai, waktu_berjalan, tampilkan_petunjuk
+    x_baru = posisi_pemain[0] + dx
+    y_baru = posisi_pemain[1] + dy
+    if 0 <= x_baru < len(maze[0]) and 0 <= y_baru < len(maze):
+        if maze[y_baru][x_baru] != 1:
+            posisi_pemain[0], posisi_pemain[1] = x_baru, y_baru
+            tampilkan_petunjuk = False
+            try:
+                sfx_move.play()
+            except:
+                pass
+            
+            if maze[y_baru][x_baru] == 2:
+                selesai = True
+                waktu_berjalan = time.time() - waktu_mulai
+                simpan_skor(id_pengguna_sekarang, level_terpilih, waktu_berjalan)
+                try:
+                    sfx_win.play()
+                except:
+                    pass
+
+def tampilkan_leaderboard(level):
+    leaderboard = dapatkan_leaderboard(level)
+    
+
+    s = pygame.Surface((LEBAR, TINGGI), pygame.SRCALPHA)
+    s.fill((0, 0, 0, 200))
+    layar.blit(s, (0, 0))
+    
+
+    gambar_teks_tengah(f"Papan Peringkat Level {level}", 80, COLORS['highlight'], font_title)
+    
+
+    y_awal = 150
+    for i, (username, t) in enumerate(leaderboard):
+        color = COLORS['highlight'] if i == 0 else COLORS['text']
+        txt = f"{i+1}. {username.ljust(20)} - {t:.2f} detik"
+        gambar_teks(txt, LEBAR//2 - 200, y_awal + i*40, color, font_medium)
+    
+
+    back_btn = buat_tombol(LEBAR//2 - 100, TINGGI - 100, 200, 50, "Kembali ke Menu")
+    
+    waiting = True
+    while waiting:
+        mouse_pos = pygame.mouse.get_pos()
+        back_btn['is_hovered'] = back_btn['rect'].collidepoint(mouse_pos)
+        
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit()
+                sys.exit()
+            
+            if update_tombol(back_btn, mouse_pos, event):
+                waiting = False
+            
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                waiting = False
+        
+
+        layar.blit(s, (0, 0))
+        gambar_teks_tengah(f"Papan Peringkat Level {level}", 80, COLORS['highlight'], font_title)
+        
+        y_awal = 150
+        for i, (username, t) in enumerate(leaderboard):
+            color = COLORS['highlight'] if i == 0 else COLORS['text']
+            txt = f"{i+1}. {username.ljust(20)} - {t:.2f} detik"
+            gambar_teks(txt, LEBAR//2 - 200, y_awal + i*40, color, font_medium)
+        
+        gambar_tombol(back_btn, layar)
+        pygame.display.flip()
+        jam.tick(FPS)
+
+def layar_login():
+    global status_game, id_pengguna_sekarang, pesan
+    
+
+    kotak_username = buat_kotak_input(LEBAR//2 - 150, 300, 300, 40, '', 'Username')
+    kotak_password = buat_kotak_input(LEBAR//2 - 150, 370, 300, 40, '', 'Password', True)
+    
+    tombol_login = buat_tombol(LEBAR//2 - 160, 440, 140, 50, 'Login')
+    tombol_daftar = buat_tombol(LEBAR//2 + 20, 440, 140, 50, 'Daftar')
+    
+
+    title = font_title.render("Find Cheeze", True, COLORS['highlight'])
+    subtitle = font_medium.render("Petualangan Tikus Pencari Keju", True, COLORS['text'])
+    
+    while status_game == 'login':
+        mouse_pos = pygame.mouse.get_pos()
+        tombol_login['is_hovered'] = tombol_login['rect'].collidepoint(mouse_pos)
+        tombol_daftar['is_hovered'] = tombol_daftar['rect'].collidepoint(mouse_pos)
+        
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit()
+                sys.exit()
+            
+            handle_event_kotak_input(kotak_username, event)
+            handle_event_kotak_input(kotak_password, event)
+            
+            if update_tombol(tombol_login, mouse_pos, event):
+                username = kotak_username['text'].strip()
+                password = kotak_password['text'].strip()
+                if username == '' or password == '':
+                    pesan = 'Username dan password wajib diisi!'
+                    sfx_error.play()
+                else:
+                    uid = masuk_pengguna(username, password)
+                    if uid:
+                        id_pengguna_sekarang = uid
+                        pesan = 'Login berhasil!'
+                        status_game = 'menu_utama'
+                    else:
+                        pesan = 'Login gagal! Coba lagi.'
+                        sfx_error.play()
+
+            
+            if update_tombol(tombol_daftar, mouse_pos, event):
+                username = kotak_username['text'].strip()
+                password = kotak_password['text'].strip()
+                if username == '' or password == '':
+                    pesan = 'Username dan password wajib diisi!'
+                    sfx_error.play()
+                elif not validasi_password(password):
+                    pesan = 'Password harus 8+ karakter dan berisi huruf+angka!'
+                    sfx_error.play()
+                else:
+                    if daftar_pengguna(username, password):
+                        pesan = 'Registrasi berhasil! Silakan login.'
+                    else:
+                        pesan = 'Username sudah dipakai.'
+                        sfx_error.play()
+
+
+        layar.blit(background_img, (0, 0))
+        
+
+        layar.blit(title, (LEBAR//2 - title.get_width()//2, 100)) 
+        layar.blit(subtitle, (LEBAR//2 - subtitle.get_width()//2, 180))
+
+        gambar_teks("Username:", LEBAR//2 - 150, 270)
+        gambar_kotak_input(kotak_username, layar)
+        
+        gambar_teks("Password:", LEBAR//2 - 150, 340)
+        gambar_kotak_input(kotak_password, layar)
+        
+
+        gambar_tombol(tombol_login, layar)
+        gambar_tombol(tombol_daftar, layar)
+        
+        if pesan:
+            msg_color = COLORS['error'] if 'gagal' in pesan or 'dipakai' in pesan or 'diisi' in pesan else COLORS['success']
+            gambar_teks(pesan, LEBAR//2 - 150, 510, msg_color)
+        
+        pygame.display.flip()
+        jam.tick(FPS)
+
+def menu_utama():
+    global status_game, level_terpilih
+    
+    level_buttons = []
+    for i in range(10):
+        row = i // 5
+        col = i % 5
+        btn = buat_tombol(LEBAR//2 - 280 + col*120, 250 + row*120, 100, 100, str(i+1))
+        level_buttons.append(btn)
+    
+    exit_btn = buat_tombol(LEBAR//2 - 100, TINGGI - 100, 200, 50, "Keluar", 
+                          COLORS['error'], (255, 150, 150), (200, 80, 80))
+    
+    #player inpo
+    with open(FILE_PENGGUNA, 'r') as file:
+        reader = csv.reader(file)
+        next(reader)
+        for row in reader:
+            if int(row[0]) == id_pengguna_sekarang:
+                username = row[1]
+                break
+    
+    while status_game == 'menu_utama':
+        mouse_pos = pygame.mouse.get_pos()
+        
+        for btn in level_buttons:
+            btn['is_hovered'] = btn['rect'].collidepoint(mouse_pos)
+        exit_btn['is_hovered'] = exit_btn['rect'].collidepoint(mouse_pos)
+        
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit()
+                sys.exit()
+            
+            for i in range(len(level_buttons)):
+                btn = level_buttons[i]
+                if update_tombol(btn, mouse_pos, event):
+                    level_terpilih = i + 1
+                    reset_level(level_terpilih)
+                    status_game = 'playing'
+            
+            if update_tombol(exit_btn, mouse_pos, event):
+                pygame.quit()
+                sys.exit()
+        
+
+        if background_img:
+            layar.blit(background_img, (0, 0))
+        else:
+            layar.fill(COLORS['background'])
+        
+        title = font_title.render("Find Cheeze", True, COLORS['highlight'])
+        subtitle = font_medium.render("Pilih Level", True, COLORS['text'])
+        layar.blit(title, (LEBAR//2 - title.get_width()//2, 50))
+        layar.blit(subtitle, (LEBAR//2 - subtitle.get_width()//2, 120))
+        
+        player_text = font_small.render(f"Player: {username}", True, COLORS['text'])
+        layar.blit(player_text, (20, 20))
+        
+        for i in range(len(level_buttons)):
+            btn = level_buttons[i]
+            gambar_tombol(btn, layar)
+            
+            try:
+                with open(FILE_SKOR, 'r') as file:
+                    reader = csv.reader(file)
+                    next(reader)
+                    for row in reader:
+                        if int(row[1]) == id_pengguna_sekarang and int(row[2]) == i+1:
+                            cheese_icon = pygame.transform.scale(gambar_kejutrs, (20, 20))
+                            layar.blit(cheese_icon, (btn['rect'].right - 25, btn['rect'].top + 5))
+                            break
+            except:
+                pass
+        
+
+        gambar_tombol(exit_btn, layar)
+        
+        pygame.display.flip()
+        jam.tick(FPS)
+
+def main_level():
+    global status_game, selesai, waktu_berjalan, jalur_petunjuk, tampilkan_petunjuk, cooldown_petunjuk, hint_telah_dipakai
+    
+    maze = mazes.get(level_terpilih, mazes[1])
+    tinggi_maze = len(maze)
+    lebar_maze = len(maze[0])
+    
+
+    posisi_finish = None
+    for y in range(tinggi_maze):
+        for x in range(lebar_maze):
+            if maze[y][x] == 2:
+                posisi_finish = (x, y)
+                break
+        if posisi_finish:
+            break
+    
+
+    back_btn = buat_tombol(LEBAR - 175, 20, 100, 40, "Kembali")
+    
+    while status_game == 'playing':
+        mouse_pos = pygame.mouse.get_pos()
+        back_btn['is_hovered'] = back_btn['rect'].collidepoint(mouse_pos)
+        
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit()
+                sys.exit()
+            
+            if update_tombol(back_btn, mouse_pos, event):
+                status_game = 'menu_utama'
+            
+            if selesai:
+                if event.type == pygame.KEYDOWN and event.key == pygame.K_RETURN:
+                    status_game = 'leaderboard'
+            else:
+                if event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_h and not hint_telah_dipakai:
+                        awal = (posisi_pemain[0], posisi_pemain[1])
+                        jalur_petunjuk = cari_jalur_bfs(maze, awal, posisi_finish)
+                        tampilkan_petunjuk = True
+                        hint_telah_dipakai = True
+                        try:
+                            sfx_hint.play()
+                        except:
+                            pass
+                    elif event.key == pygame.K_UP:
+                        gerakan_pemain(0, -1, maze)
+                    elif event.key == pygame.K_DOWN:
+                        gerakan_pemain(0, 1, maze)
+                    elif event.key == pygame.K_LEFT:
+                        gerakan_pemain(-1, 0, maze)
+                    elif event.key == pygame.K_RIGHT:
+                        gerakan_pemain(1, 0, maze)
+        
+
+        if background_img:
+            layar.blit(background_img, (0, 0))
+        else:
+            layar.fill(COLORS['background'])
+        
+        ukuran_sel = gambar_maze(maze)
+        gambar_pemain(posisi_pemain, ukuran_sel, maze)
+        
+
+        if tampilkan_petunjuk and jalur_petunjuk:
+            gambar_petunjuk(jalur_petunjuk, ukuran_sel)
+        
+
+        if not selesai:
+            waktu_elapsed = time.time() - waktu_mulai
+        else:
+            waktu_elapsed = waktu_berjalan
+        
+
+        panel_rect = pygame.Rect(LEBAR - 255, TINGGI - 100, 255, 100)
+        pygame.draw.rect(layar, COLORS['dark_bg'], panel_rect)
+        pygame.draw.rect(layar, COLORS['highlight'], panel_rect, 2)
+
+
+        timer_text = font_medium.render(f"Waktu: {waktu_elapsed:.2f} detik", True, COLORS['timer'])
+        layar.blit(timer_text, (LEBAR - 230, TINGGI - 70))
+        
+
+        level_text = font_medium.render(f"Level {level_terpilih}", True, COLORS['text'])
+        layar.blit(level_text, (LEBAR - 175, TINGGI - 95))
+        
+        if hint_telah_dipakai:
+            hint_text = font_small.render("Hint telah dipakai", True, COLORS['error'])
+        else:
+            hint_text = font_small.render("Tekan H untuk hint", True, COLORS['text'])
+        layar.blit(hint_text, (LEBAR - 220, TINGGI - 45))
+        
+        gambar_tombol(back_btn, layar)
+        
+        if selesai:
+            s = pygame.Surface((LEBAR, TINGGI), pygame.SRCALPHA)
+            s.fill((0, 0, 0, 180))
+            layar.blit(s, (0, 0))
+            
+            win_text = font_title.render("LEVEL SELESAI!", True, COLORS['success'])
+            time_text = font_large.render(f"Waktu: {waktu_elapsed:.2f} detik", True, COLORS['highlight'])
+            info_text = font_medium.render("Tekan ENTER untuk melihat leaderboard", True, COLORS['text'])
+            
+            layar.blit(win_text, (LEBAR//2 - win_text.get_width()//2, TINGGI//2 - 100))
+            layar.blit(time_text, (LEBAR//2 - time_text.get_width()//2, TINGGI//2))
+            layar.blit(info_text, (LEBAR//2 - info_text.get_width()//2, TINGGI//2 + 60))
+        
+        pygame.display.flip()
+        jam.tick(FPS)
+
+inisialisasi_csv()
+
+while True:
+    if status_game == 'login':
+        layar_login()
+    elif status_game == 'menu_utama':
+        menu_utama()
+    elif status_game == 'playing':
+        main_level()
+    elif status_game == 'leaderboard':
+        tampilkan_leaderboard(level_terpilih)
+        status_game = 'menu_utama'
+    
+    jam.tick(FPS)
